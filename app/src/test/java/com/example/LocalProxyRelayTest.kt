@@ -126,6 +126,7 @@ class LocalProxyRelayTest {
             }
             val connectReply = String(respHeader.toByteArray(), StandardCharsets.ISO_8859_1)
             assertTrue(connectReply.startsWith("HTTP/1.1 200"))
+            assertTrue(!connectReply.contains("InstagramPro"))
 
             out.write("GET /ip HTTP/1.1\r\nHost: example.com\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
             out.flush()
@@ -141,5 +142,121 @@ class LocalProxyRelayTest {
         assertEquals("99ac71886c8c2ab9", observedPass.get())
         assertEquals(3, observedAtyp.get())
         assertEquals("example.com:443", observedTargetHost.get())
+    }
+
+    @Test
+    fun parseIpv6LiteralHandlesCompressedAndFullAddressesWithoutDns() {
+        val loopback = LocalProxyRelay.parseIpv6Literal("[::1]")
+        assertEquals(16, loopback?.size)
+        assertEquals(1.toByte(), loopback!![15])
+
+        val cloudflare = LocalProxyRelay.parseIpv6Literal("2606:4700:4700::1111")
+        assertEquals(16, cloudflare?.size)
+        assertEquals(0x26.toByte(), cloudflare!![0])
+        assertEquals(0x06.toByte(), cloudflare[1])
+        assertEquals(0x11.toByte(), cloudflare[14])
+        assertEquals(0x11.toByte(), cloudflare[15])
+
+        assertEquals(null, LocalProxyRelay.parseIpv6Literal("whoer.net"))
+        assertEquals(null, LocalProxyRelay.parseIpv6Literal("2001::1::2"))
+    }
+
+    @Test
+    fun socks5ConnectUsesAtyp04ForIpv6Literal() {
+        val observedAtyp = AtomicReference(-1)
+        val observedBytes = AtomicReference<ByteArray?>(null)
+        val serverReady = CountDownLatch(1)
+
+        val mockSocks = ServerSocket(0, 8, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        val socksThread = Thread {
+            serverReady.countDown()
+            mockSocks.accept().use { sock ->
+                val inS = sock.getInputStream()
+                val outS = sock.getOutputStream()
+                val ver = inS.read()
+                val nMethods = inS.read()
+                inS.read(ByteArray(nMethods))
+                assertEquals(5, ver)
+                outS.write(byteArrayOf(0x05, 0x00))
+                outS.flush()
+
+                assertEquals(5, inS.read())
+                assertEquals(1, inS.read())
+                inS.read()
+                val atyp = inS.read()
+                observedAtyp.set(atyp)
+                val addr = ByteArray(16)
+                inS.read(addr)
+                observedBytes.set(addr)
+                inS.read(); inS.read() // port
+                outS.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0))
+                outS.flush()
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        assertTrue(serverReady.await(2, TimeUnit.SECONDS))
+        val localPort = LocalProxyRelay.ensureRunning(
+            ProxySettings(enabled = true, type = "SOCKS5", host = "127.0.0.1", port = mockSocks.localPort)
+        )
+        Socket("127.0.0.1", localPort).use { client ->
+            val out = client.getOutputStream()
+            val inS = client.getInputStream()
+            out.write("CONNECT [2001:4860:4860::8888]:443 HTTP/1.1\r\nHost: [2001:4860:4860::8888]:443\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+            out.flush()
+            val head = ByteArray(256)
+            val n = inS.read(head)
+            assertTrue(String(head, 0, n, StandardCharsets.ISO_8859_1).startsWith("HTTP/1.1 200"))
+        }
+        socksThread.join(2000)
+        mockSocks.close()
+
+        assertEquals(4, observedAtyp.get())
+        assertEquals(16, observedBytes.get()?.size)
+        assertEquals(0x20.toByte(), observedBytes.get()!![0])
+        assertEquals(0x88.toByte(), observedBytes.get()!![15])
+    }
+
+    @Test
+    fun httpUpstreamForwardsOriginFormAsAbsoluteUri() {
+        val observedRequestLine = AtomicReference("")
+        val serverReady = CountDownLatch(1)
+
+        val mockHttpProxy = ServerSocket(0, 8, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        val t = Thread {
+            serverReady.countDown()
+            mockHttpProxy.accept().use { sock ->
+                val inS = sock.getInputStream()
+                val outS = sock.getOutputStream()
+                val buf = ByteArray(2048)
+                val n = inS.read(buf)
+                val req = String(buf, 0, n, StandardCharsets.ISO_8859_1)
+                observedRequestLine.set(req.substringBefore("\r\n"))
+                outS.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK".toByteArray(StandardCharsets.ISO_8859_1))
+                outS.flush()
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        assertTrue(serverReady.await(2, TimeUnit.SECONDS))
+        val localPort = LocalProxyRelay.ensureRunning(
+            ProxySettings(enabled = true, type = "HTTP", host = "127.0.0.1", port = mockHttpProxy.localPort)
+        )
+        Socket("127.0.0.1", localPort).use { client ->
+            val out = client.getOutputStream()
+            val inS = client.getInputStream()
+            out.write("GET /json HTTP/1.1\r\nHost: ipinfo.io\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+            out.flush()
+            val body = String(inS.readBytes(), StandardCharsets.ISO_8859_1)
+            assertTrue(body.endsWith("OK"))
+        }
+        t.join(2000)
+        mockHttpProxy.close()
+
+        assertEquals("GET http://ipinfo.io/json HTTP/1.1", observedRequestLine.get())
     }
 }

@@ -152,7 +152,7 @@ object LocalProxyRelay {
                 }
                 remote = openUpstreamTunnel(settings, targetHost, targetPort)
                 lastError = ""
-                clientOut.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: InstagramPro/1.0\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+                clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
                 clientOut.flush()
                 client.soTimeout = 120_000
                 remote.soTimeout = 120_000
@@ -188,7 +188,7 @@ object LocalProxyRelay {
                     soTimeout = 120_000
                 }
                 lastError = ""
-                val forwarded = buildHttpProxyHeaders(method, target, httpVer, lines.drop(1), settings)
+                val forwarded = buildHttpProxyHeaders(method, target, httpVer, lines.drop(1), settings, targetHost, targetPort)
                 val rOut = remote.getOutputStream()
                 rOut.write(forwarded)
                 rOut.flush()
@@ -280,21 +280,30 @@ object LocalProxyRelay {
                 else -> throw IOException("Unsupported SOCKS5 auth method: $method")
             }
 
-            // Remote DNS resolution via domain ATYP (0x03), or IPv4 ATYP (0x01) if literal IPv4
+            // Remote DNS resolution via domain ATYP (0x03), or literal IPv4 (0x01) / IPv6 (0x04) without local DNS lookup
             val ipv4 = parseIpv4Literal(targetHost)
+            val ipv6 = if (ipv4 == null) parseIpv6Literal(targetHost) else null
             val req = ByteArrayOutputStream(32)
             req.write(0x05) // VER
             req.write(0x01) // CMD: CONNECT
             req.write(0x00) // RSV
-            if (ipv4 != null) {
-                req.write(0x01)
-                req.write(ipv4)
-            } else {
-                val hostBytes = targetHost.toByteArray(StandardCharsets.UTF_8)
-                if (hostBytes.size > 255) throw IOException("Target hostname too long")
-                req.write(0x03)
-                req.write(hostBytes.size)
-                req.write(hostBytes)
+            when {
+                ipv4 != null -> {
+                    req.write(0x01)
+                    req.write(ipv4)
+                }
+                ipv6 != null -> {
+                    req.write(0x04)
+                    req.write(ipv6)
+                }
+                else -> {
+                    val cleanHost = targetHost.trim().removePrefix("[").removeSuffix("]")
+                    val hostBytes = cleanHost.toByteArray(StandardCharsets.UTF_8)
+                    if (hostBytes.size > 255) throw IOException("Target hostname too long")
+                    req.write(0x03)
+                    req.write(hostBytes.size)
+                    req.write(hostBytes)
+                }
             }
             req.write((targetPort ushr 8) and 0xFF)
             req.write(targetPort and 0xFF)
@@ -403,10 +412,22 @@ object LocalProxyRelay {
         target: String,
         httpVer: String,
         headerLines: List<String>,
-        settings: ProxySettings
+        settings: ProxySettings,
+        targetHost: String,
+        targetPort: Int
     ): ByteArray {
+        val absoluteTarget = if (target.startsWith("http://", ignoreCase = true) ||
+            target.startsWith("https://", ignoreCase = true)
+        ) {
+            target
+        } else {
+            val hostPart = if (targetHost.contains(':') && !targetHost.startsWith("[")) "[$targetHost]" else targetHost
+            val portPart = if (targetPort == 80) "" else ":$targetPort"
+            val pathPart = if (target.startsWith("/")) target else "/$target"
+            "http://$hostPart$portPart$pathPart"
+        }
         val sb = StringBuilder()
-        sb.append(method).append(' ').append(target).append(' ').append(httpVer).append("\r\n")
+        sb.append(method).append(' ').append(absoluteTarget).append(' ').append(httpVer).append("\r\n")
         for (line in headerLines) {
             val lower = line.lowercase(Locale.ROOT)
             if (lower.startsWith("proxy-connection:") ||
@@ -470,6 +491,59 @@ object LocalProxyRelay {
             val v = parts[i].toIntOrNull() ?: return null
             if (v !in 0..255) return null
             out[i] = v.toByte()
+        }
+        return out
+    }
+
+    internal fun parseIpv6Literal(rawHost: String): ByteArray? {
+        var s = rawHost.trim().removePrefix("[").removeSuffix("]")
+        val zoneIdx = s.indexOf('%')
+        if (zoneIdx >= 0) s = s.substring(0, zoneIdx)
+        if (!s.contains(':')) return null
+        val doubleColonCount = s.windowed(2).count { it == "::" }
+        if (doubleColonCount > 1) return null
+
+        val parts = s.split("::", limit = 2)
+        val leftRaw = if (parts[0].isEmpty()) emptyList() else parts[0].split(':')
+        val rightRaw = if (parts.size == 2 && parts[1].isNotEmpty()) parts[1].split(':') else emptyList()
+
+        fun parseSegmentGroup(group: String): List<Int>? {
+            if (group.isEmpty() || group.length > 4) return null
+            val v = group.toIntOrNull(16) ?: return null
+            if (v !in 0..0xFFFF) return null
+            return listOf(v)
+        }
+
+        fun expandGroups(raw: List<String>): List<Int>? {
+            val out = ArrayList<Int>(8)
+            for ((idx, item) in raw.withIndex()) {
+                if (item.contains('.')) {
+                    if (idx != raw.lastIndex) return null
+                    val v4 = parseIpv4Literal(item) ?: return null
+                    out.add(((v4[0].toInt() and 0xFF) shl 8) or (v4[1].toInt() and 0xFF))
+                    out.add(((v4[2].toInt() and 0xFF) shl 8) or (v4[3].toInt() and 0xFF))
+                } else {
+                    val seg = parseSegmentGroup(item) ?: return null
+                    out.addAll(seg)
+                }
+            }
+            return out
+        }
+
+        val left = expandGroups(leftRaw) ?: return null
+        val right = expandGroups(rightRaw) ?: return null
+        val total = if (parts.size == 2) {
+            val missing = 8 - (left.size + right.size)
+            if (missing < 1) return null
+            left + List(missing) { 0 } + right
+        } else {
+            if (left.size != 8) return null
+            left
+        }
+        val out = ByteArray(16)
+        for (i in 0..7) {
+            out[i * 2] = ((total[i] ushr 8) and 0xFF).toByte()
+            out[i * 2 + 1] = (total[i] and 0xFF).toByte()
         }
         return out
     }

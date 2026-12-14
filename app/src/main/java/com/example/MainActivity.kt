@@ -23,6 +23,7 @@ import android.provider.MediaStore
 import android.text.InputType
 import android.text.TextUtils
 import android.util.Base64
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -57,6 +58,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.TextViewCompat
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
@@ -127,6 +129,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var reloadNavButton: Button
     private lateinit var dataButton: Button
     private lateinit var autoMailButton: Button
+    private lateinit var autoNameButton: Button
     private lateinit var sheetButton: Button
     private lateinit var copyCookieButton: Button
     private lateinit var dlButton: Button
@@ -251,7 +254,8 @@ class MainActivity : ComponentActivity() {
         put("running", false)
         put("autoClearNext", false)
         put("autoProfilePhoto", false)
-        put("autoMailOnRegistered", true)
+        put("autoMailOnRegistered", false)
+        put("autoNameEnabled", true)
         put("multiLang", false)
         put("selectedLang", "en")
         put("browserType", "mix")
@@ -326,7 +330,10 @@ class MainActivity : ComponentActivity() {
             parsed.put("devicePool", normalizeDevicePool(parsed.optString("devicePool", "mix")))
             parsed.put("webSenderEnabled", parsed.optBoolean("webSenderEnabled", true))
             if (!parsed.has("autoMailOnRegistered")) {
-                parsed.put("autoMailOnRegistered", true)
+                parsed.put("autoMailOnRegistered", false)
+            }
+            if (!parsed.has("autoNameEnabled")) {
+                parsed.put("autoNameEnabled", true)
             }
             parsed
         } catch (_: Exception) {
@@ -342,7 +349,8 @@ class MainActivity : ComponentActivity() {
                 null
             }
             if (primary != null) {
-                primary.put("autoMailOnRegistered", true)
+                primary.put("autoMailOnRegistered", false)
+                if (!primary.has("autoNameEnabled")) primary.put("autoNameEnabled", true)
                 state = primary
                 proxySettings = ProxySettings.fromJson(primary.optJSONObject("proxy"))
                 return
@@ -353,18 +361,23 @@ class MainActivity : ComponentActivity() {
                 null
             }
             if (backup != null) {
-                backup.put("autoMailOnRegistered", true)
+                backup.put("autoMailOnRegistered", false)
+                if (!backup.has("autoNameEnabled")) backup.put("autoNameEnabled", true)
                 state = backup
                 proxySettings = ProxySettings.fromJson(backup.optJSONObject("proxy"))
                 return
             }
-            state = defaultState().apply { put("autoMailOnRegistered", true) }
+            state = defaultState().apply {
+                put("autoMailOnRegistered", false)
+                put("autoNameEnabled", true)
+            }
             proxySettings = ProxySettings()
         }
     }
 
     private fun persistState() {
         try {
+            synchronized(stateLock) { state.put("autoMailOnRegistered", false) }
             val snapshot = state.toString()
             val tmp = stateTmpFile()
             tmp.writeText(snapshot, Charsets.UTF_8)
@@ -861,38 +874,56 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(webViewContainer)
 
-        // 6. Compact Bottom Tool Bar (Auto Mail, Sheet, Copy Cookie, Downloads)
+        // 6. Compact Bottom Tool Bar (Auto Mail, Auto Name, Sheet, Copy Cookie, Downloads)
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#0D121A"))
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
-        autoMailButton = actionBtn("Auto Mail: ON", "#065F46", "#10B981", "#ECFDF5", 11.5f, true, 38, 8) {
-            toggleAutoMailAction()
+        fun fitBottomBtn(btn: Button) {
+            btn.setSingleLine(true)
+            btn.setPadding(dp(4), 0, dp(4), 0)
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                btn,
+                8,
+                11,
+                1,
+                TypedValue.COMPLEX_UNIT_SP
+            )
+        }
+
+        // Auto Mail button removed; automatic TempMail/contact flow is disabled.
+
+        autoNameButton = actionBtn("Auto Name: ON", "#065F46", "#10B981", "#ECFDF5", 10.5f, true, 38, 8) {
+            toggleAutoNameAction()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1.05f).apply { marginEnd = dp(6) }
+            fitBottomBtn(this)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1.05f).apply { marginEnd = dp(4) }
         }
-        bottomBar.addView(autoMailButton)
+        bottomBar.addView(autoNameButton)
 
-        sheetButton = actionBtn("Sheet (0)", "#172554", "#3B82F6", "#EFF6FF", 11.5f, true, 38, 8) {
+        sheetButton = actionBtn("Sheet (0)", "#172554", "#3B82F6", "#EFF6FF", 10.5f, true, 38, 8) {
             openSheetAndToolsModal()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 0.9f).apply { marginEnd = dp(6) }
+            fitBottomBtn(this)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 0.85f).apply { marginEnd = dp(4) }
         }
         bottomBar.addView(sheetButton)
 
-        copyCookieButton = actionBtn("Copy Cookie", "#1E3A5F", "#38BDF8", "#F0F9FF", 11.5f, true, 38, 8) {
+        copyCookieButton = actionBtn("Copy Cookie", "#1E3A5F", "#38BDF8", "#F0F9FF", 10.5f, true, 38, 8) {
             copyCookieAction()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) }
+            fitBottomBtn(this)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 0.95f).apply { marginEnd = dp(4) }
         }
         bottomBar.addView(copyCookieButton)
 
-        dlButton = actionBtn("⬇ 0", "#151E2C", "#2A374C", "#CBD5E1", 11.5f, false, 38, 8) {
+        dlButton = actionBtn("⬇ 0", "#151E2C", "#2A374C", "#CBD5E1", 10.5f, false, 38, 8) {
             openDownloads()
         }.apply {
+            setPadding(dp(7), 0, dp(7), 0)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38))
         }
         bottomBar.addView(dlButton)
@@ -947,17 +978,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateBottomButtonsUi() {
-        val (autoMailOn, sheetCount) = withState(save = false) {
-            it.optBoolean("autoMailOnRegistered", true) to (it.optJSONArray("sheetLines")?.length() ?: 0)
+        val (autoMailOn, autoNameOn, sheetCount) = withState(save = false) {
+            Triple(
+                it.optBoolean("autoMailOnRegistered", false),
+                it.optBoolean("autoNameEnabled", true),
+                it.optJSONArray("sheetLines")?.length() ?: 0
+            )
         }
-        if (::autoMailButton.isInitialized) {
-            autoMailButton.text = if (autoMailOn) "Auto Mail: ON" else "Auto Mail: OFF"
-            autoMailButton.background = boxDrawable(
-                if (autoMailOn) "#065F46" else "#1E293B",
-                if (autoMailOn) "#10B981" else "#334155",
+        if (::autoNameButton.isInitialized) {
+            autoNameButton.text = if (autoNameOn) "Auto Name: ON" else "Auto Name: OFF"
+            autoNameButton.background = boxDrawable(
+                if (autoNameOn) "#065F46" else "#1E293B",
+                if (autoNameOn) "#10B981" else "#334155",
                 8
             )
-            autoMailButton.setTextColor(Color.parseColor(if (autoMailOn) "#ECFDF5" else "#94A3B8"))
+            autoNameButton.setTextColor(Color.parseColor(if (autoNameOn) "#ECFDF5" else "#94A3B8"))
         }
         if (::sheetButton.isInitialized) {
             sheetButton.text = "Sheet ($sheetCount)"
@@ -1142,6 +1177,20 @@ class MainActivity : ComponentActivity() {
                     redirectBlockedFacebookToAccountsCenter(tabIndex, view)
                     return true
                 }
+                if (request.isForMainFrame &&
+                    tabs[tabIndex].isStartPage &&
+                    (scheme == "http" || scheme == "https") &&
+                    request.method.equals("GET", ignoreCase = true)
+                ) {
+                    if (BrowserHelpers.isFbHostUrl(targetUrl)) {
+                        tabs[tabIndex].allowManualFacebookUntil = System.currentTimeMillis() + 300_000L
+                    } else {
+                        tabs[tabIndex].allowManualFacebookUntil = 0L
+                        tabs[tabIndex].lastNonFbUrl = targetUrl
+                    }
+                    loadUrlInTab(tabIndex, targetUrl)
+                    return true
+                }
                 return false
             }
 
@@ -1197,14 +1246,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 updateTabCardsUi()
-                if (isIgHost(url)) {
+                if (isWebPageUrl(url)) {
                     injectEarly(tabIndex, url)
                 }
             }
 
             override fun onPageCommitVisible(view: WebView, url: String?) {
                 super.onPageCommitVisible(view, url)
-                if (isIgHost(url)) {
+                if (isWebPageUrl(url)) {
                     injectEarly(tabIndex, url)
                 }
             }
@@ -1227,8 +1276,10 @@ class MainActivity : ComponentActivity() {
                     urlInput.setText(if (isStart) "" else tabs[tabIndex].currentUrl)
                 }
                 updateTabCardsUi()
-                if (isIgHost(targetUrl)) {
+                if (isWebPageUrl(targetUrl)) {
                     injectEarly(tabIndex, targetUrl)
+                }
+                if (isIgHost(targetUrl)) {
                     injectIdle(tabIndex)
                 }
             }
@@ -1241,13 +1292,12 @@ class MainActivity : ComponentActivity() {
                     val show = newProgress in 1..99 && !tabs[tabIndex].isStartPage
                     progressBar.visibility = if (show) View.VISIBLE else View.GONE
                 }
-                if (isIgHost(view.url)) {
-                    if (newProgress in 10 until 100) {
-                        injectEarly(tabIndex, view.url)
-                    }
-                    if (newProgress >= 100) {
-                        injectIdle(tabIndex)
-                    }
+                val curUrl = view.url
+                if (isWebPageUrl(curUrl) && newProgress in 10 until 100) {
+                    injectEarly(tabIndex, curUrl)
+                }
+                if (isIgHost(curUrl) && newProgress >= 100) {
+                    injectIdle(tabIndex)
                 }
             }
 
@@ -1374,6 +1424,9 @@ class MainActivity : ComponentActivity() {
         onApplied: (() -> Unit)? = null
     ) {
         proxySettings = next
+        cachedIpGeo = null
+        cachedIpGeoAt = 0L
+        lastLiveGeoCc = ""
         withState(save = true) { st ->
             st.put("proxy", next.toJson())
         }
@@ -1412,7 +1465,7 @@ class MainActivity : ComponentActivity() {
                 if (next.enabled && next.isConfigured()) {
                     val localPort = LocalProxyRelay.ensureRunning(next)
                     val cfg = ProxyConfig.Builder()
-                        .addProxyRule("http://127.0.0.1:$localPort")
+                        .addProxyRule("http://127.0.0.1:$localPort", ProxyConfig.MATCH_ALL_SCHEMES)
                         .build()
                     pc.setProxyOverride(cfg, proxyExecutor, doneCallback)
                     return
@@ -1489,8 +1542,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openDataModal() {
+        val fp = activeTab().fp
+        val ip = fp?.optString("ip").orEmpty().ifBlank { cachedIpGeo?.optString("ip").orEmpty() }
+        val cc = fp?.optString("countryCode").orEmpty().ifBlank { cachedIpGeo?.optString("countryCode").orEmpty() }
+        val tz = fp?.optString("tz").orEmpty().ifBlank { cachedIpGeo?.optString("timezone").orEmpty() }
+        val p = proxySettings
+        val modeTag = if (p.enabled && p.isConfigured()) "Proxy ON (${p.shortLabel()})" else "Direct IP"
+        val geoTag = listOfNotNull(
+            ip.takeIf { it.isNotBlank() },
+            cc.takeIf { it.isNotBlank() },
+            tz.takeIf { it.isNotBlank() }
+        ).joinToString(" · ")
+        val summary = if (geoTag.isNotBlank()) "$modeTag · $geoTag" else "$modeTag · Live IP geo will auto-sync"
         BrowserHelpers.showDataModal(
             ctx = this,
+            geoSummary = summary,
             onClearTab1 = { clearTabAndRotate(0) },
             onClearTab2 = { clearTabAndRotate(1) },
             onClearAllAndRotate = { clearAllTabsAndRotate() }
@@ -1498,14 +1564,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearTabAndRotate(tabIndex: Int) {
-        toast("Clearing Tab ${tabIndex + 1} data & rotating FP…")
+        cachedIpGeo = null
+        cachedIpGeoAt = 0L
+        toast("Wiping Tab ${tabIndex + 1} & syncing live IP geo…")
         rotateAndReloadTab(tabIndex, navigate = false, openStartPage = true)
     }
 
     private fun clearAllTabsAndRotate() {
-        toast("Clearing ALL tabs & rotating FP…")
-        rotateAndReloadTab(0, navigate = false, openStartPage = true)
-        rotateAndReloadTab(1, navigate = false, openStartPage = true)
+        cachedIpGeo = null
+        cachedIpGeoAt = 0L
+        toast("Wiping ALL tabs & syncing live IP geo…")
+        Thread {
+            val prevLive = lastLiveGeoCc
+            val geo = fetchLiveIpGeo(forceRefresh = true)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                rotateAndReloadTab(
+                    0,
+                    navigate = false,
+                    openStartPage = true,
+                    preFetchedGeo = geo,
+                    usePreFetchedGeo = true,
+                    preFetchedPrevLive = prevLive
+                )
+                rotateAndReloadTab(
+                    1,
+                    navigate = false,
+                    openStartPage = true,
+                    preFetchedGeo = geo,
+                    usePreFetchedGeo = true,
+                    preFetchedPrevLive = prevLive
+                )
+            }
+        }.start()
     }
 
     private fun openSheetAndToolsModal() {
@@ -1517,7 +1608,8 @@ class MainActivity : ComponentActivity() {
                 devicePool = normalizeDevicePool(st.optString("devicePool", "mix")),
                 browserType = normalizeBrowserType(st.optString("browserType", "mix")),
                 selectedLang = normalizeSelectedLang(st.optString("selectedLang", "en")),
-                autoMailOnRegistered = st.optBoolean("autoMailOnRegistered", true)
+                autoMailOnRegistered = st.optBoolean("autoMailOnRegistered", false),
+                autoNameEnabled = st.optBoolean("autoNameEnabled", true)
             )
         }
         BrowserHelpers.showSheetAndToolsDialog(
@@ -1529,12 +1621,14 @@ class MainActivity : ComponentActivity() {
             browserType = snap.browserType,
             selectedLang = snap.selectedLang,
             autoMailOnRegistered = snap.autoMailOnRegistered,
+            autoNameEnabled = snap.autoNameEnabled,
             fpBadge = formatFpBadgeShort(activeTab().fp),
             onToggleDesktop = { toggleDesktopModeAction() },
             onTogglePool = { toggleDevicePoolAction() },
             onToggleBrowser = { toggleBrowserTypeAction() },
             onSelectLanguage = { openLanguagePickerAction() },
             onToggleAutoMail = { toggleAutoMailAction() },
+            onToggleAutoName = { toggleAutoNameAction() },
             onLoginByCookie = { openCookieLoginDialog() },
             onLoginRowCookie = { ck -> loginWithCookieAction(activeTabIndex, ck) },
             onRotateActiveFp = {
@@ -1596,7 +1690,8 @@ class MainActivity : ComponentActivity() {
         val devicePool: String,
         val browserType: String,
         val selectedLang: String,
-        val autoMailOnRegistered: Boolean
+        val autoMailOnRegistered: Boolean,
+        val autoNameEnabled: Boolean
     )
 
     private fun buildSheetTsv(rows: JSONArray): String {
@@ -1643,15 +1738,54 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleAutoMailAction() {
+        withState(save = true) { st ->
+            st.put("autoMailOnRegistered", false)
+            st.put("statusMsg", "Auto Mail disabled · Manual signup only")
+        }
+        refreshUi()
+        toast("Auto Mail / TempMail automation is disabled")
+    }
+
+    private fun toggleAutoNameAction() {
         val next = withState(save = true) { st ->
-            val v = !st.optBoolean("autoMailOnRegistered", true)
-            st.put("autoMailOnRegistered", v)
-            st.put("statusMsg", if (v) "Auto Mail + Cookie: ON" else "Auto Mail + Cookie: OFF (Manual)")
+            val v = !st.optBoolean("autoNameEnabled", true)
+            st.put("autoNameEnabled", v)
+            st.put("statusMsg", if (v) "Auto Name: ON" else "Auto Name: OFF")
             v
         }
         updateBottomButtonsUi()
         refreshUi()
-        toast(if (next) "Auto Mail + Cookie ON (I agree এর পর অটো)" else "Auto Mail + Cookie OFF")
+        if (next) {
+            fillRandomNameNowInActiveTab()
+        } else {
+            toast("Auto Name OFF")
+        }
+    }
+
+    private fun fillRandomNameNowInActiveTab() {
+        val tabIdx = activeTabIndex
+        val wv = activeWebView()
+        if (wv == null || tabs[tabIdx].isStartPage) {
+            toast("Auto Name ON")
+            return
+        }
+        val jsCall = "(function(){try{if(window.__mspFillRandomNameNow){return window.__mspFillRandomNameNow(true);}return 'missing';}catch(e){return 'err';}})();"
+        wv.evaluateJavascript(jsCall) { rawRes ->
+            val cleaned = rawRes?.trim()?.trim('"').orEmpty()
+            when (cleaned) {
+                "filled" -> toast("Auto Name ON · Random name filled")
+                "missing" -> {
+                    injectIdle(tabIdx)
+                    main.postDelayed({
+                        tabs[tabIdx].webView?.evaluateJavascript(jsCall) { delayedRes ->
+                            val dc = delayedRes?.trim()?.trim('"').orEmpty()
+                            toast(if (dc == "filled") "Auto Name ON · Random name filled" else "Auto Name ON")
+                        }
+                    }, 350L)
+                }
+                else -> toast("Auto Name ON")
+            }
+        }
     }
 
     private fun openCookieLoginDialog() {
@@ -1686,7 +1820,7 @@ class MainActivity : ComponentActivity() {
                 st.put("completedDsUserIds", filtered)
             }
             st.put("cookieLoginDsUid", dsUid)
-            st.put("autoMailOnRegistered", true)
+            st.put("autoMailOnRegistered", false)
             st.put("startedTaskId", "")
             st.put("lastUsername", "")
             st.put("lastUsernameVerifiedTask", "")
@@ -1805,11 +1939,18 @@ class MainActivity : ComponentActivity() {
 
     private fun isIgHost(url: String?): Boolean = BrowserHelpers.isIgHostUrl(url)
 
+    private fun isWebPageUrl(url: String?): Boolean {
+        if (url.isNullOrBlank() || url == "about:blank" || url.startsWith(BrowserHelpers.START_PAGE_BASE_URL)) {
+            return false
+        }
+        return url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+    }
+
     private fun shouldBlockAutoFacebookRedirect(tabIndex: Int, targetUrl: String?): Boolean {
         val tab = tabs[tabIndex]
         val (autoMailOn, contactTask, postMailStage) = withState(save = false) { st ->
             Triple(
-                st.optBoolean("autoMailOnRegistered", true),
+                st.optBoolean("autoMailOnRegistered", false),
                 st.optString("contactStageTask", ""),
                 st.optString("postMailActionStage", "")
             )
@@ -1874,7 +2015,7 @@ class MainActivity : ComponentActivity() {
                 if (!tab.alive) return@post
                 val currentUrl = wv.url
                 val targetUrl = if (!currentUrl.isNullOrBlank() && currentUrl != "about:blank") currentUrl else hintUrl
-                if (!isIgHost(targetUrl)) return@post
+                if (!isWebPageUrl(targetUrl)) return@post
                 val fp = tab.fp ?: withState(save = false) { it.optJSONObject("deviceProfile") }
                 val fpLiteral = fp?.toString() ?: "null"
                 val fpInject = assetSrc("ext/fp_inject.js")
@@ -2484,10 +2625,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun fetchJsonUrl(urlStr: String, timeoutMs: Int = 2500, useActiveProxy: Boolean = true): JSONObject? {
+        var conn: HttpURLConnection? = null
         return try {
             val p = proxySettings
             val url = URL(urlStr)
-            val conn = if (useActiveProxy && p.enabled && p.isConfigured()) {
+            conn = if (useActiveProxy && p.enabled && p.isConfigured()) {
                 val localPort = LocalProxyRelay.ensureRunning(p)
                 val javaProxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", localPort))
                 url.openConnection(javaProxy) as HttpURLConnection
@@ -2509,6 +2651,11 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Exception) {
             null
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -2527,14 +2674,22 @@ class MainActivity : ComponentActivity() {
             var tz = ""
             var tzOff: Int? = null
             var city = ""
+            var lat: Double? = null
+            var lon: Double? = null
             val proxyActive = proxySettings.enabled && proxySettings.isConfigured()
-            val timeout = if (proxyActive) 6500 else 2500
+            val timeout = if (proxyActive) 6500 else 2800
 
             val who = fetchJsonUrl("https://ipwho.is/", timeout, useActiveProxy = proxyActive)
             if (who != null && who.optBoolean("success", true)) {
                 ip = who.optString("ip", "").trim()
                 cc = who.optString("country_code", "").trim().uppercase(Locale.ROOT)
                 city = who.optString("city", "").trim()
+                val wLat = who.optDouble("latitude", Double.NaN)
+                val wLon = who.optDouble("longitude", Double.NaN)
+                if (!wLat.isNaN() && !wLon.isNaN()) {
+                    lat = wLat
+                    lon = wLon
+                }
                 val tzObj = who.optJSONObject("timezone")
                 if (tzObj != null) {
                     tz = tzObj.optString("id", "").trim()
@@ -2544,13 +2699,60 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            if (ip.isBlank() || cc.isBlank() || tz.isBlank()) {
+            if (ip.isBlank() || cc.isBlank() || tz.isBlank() || lat == null || lon == null) {
                 val info = fetchJsonUrl("https://ipinfo.io/json", timeout, useActiveProxy = proxyActive)
                 if (info != null) {
                     if (ip.isBlank()) ip = info.optString("ip", "").trim()
                     if (cc.isBlank()) cc = info.optString("country", "").trim().uppercase(Locale.ROOT)
                     if (tz.isBlank()) tz = info.optString("timezone", "").trim()
                     if (city.isBlank()) city = info.optString("city", "").trim()
+                    if (lat == null || lon == null) {
+                        val locParts = info.optString("loc", "").split(',')
+                        if (locParts.size == 2) {
+                            val pLat = locParts[0].trim().toDoubleOrNull()
+                            val pLon = locParts[1].trim().toDoubleOrNull()
+                            if (pLat != null && pLon != null) {
+                                lat = pLat
+                                lon = pLon
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (ip.isBlank() || cc.isBlank() || tz.isBlank() || lat == null || lon == null) {
+                val geojs = fetchJsonUrl("https://get.geojs.io/v1/ip/geo.json", timeout, useActiveProxy = proxyActive)
+                if (geojs != null) {
+                    if (ip.isBlank()) ip = geojs.optString("ip", "").trim()
+                    if (cc.isBlank()) cc = geojs.optString("country_code", "").trim().uppercase(Locale.ROOT)
+                    if (tz.isBlank()) tz = geojs.optString("timezone", "").trim()
+                    if (city.isBlank()) city = geojs.optString("city", "").trim()
+                    if (lat == null || lon == null) {
+                        val gLat = geojs.optString("latitude", "").toDoubleOrNull()
+                        val gLon = geojs.optString("longitude", "").toDoubleOrNull()
+                        if (gLat != null && gLon != null) {
+                            lat = gLat
+                            lon = gLon
+                        }
+                    }
+                }
+            }
+
+            if (ip.isBlank() || cc.isBlank() || tz.isBlank()) {
+                val ipapi = fetchJsonUrl("https://ipapi.co/json/", timeout, useActiveProxy = proxyActive)
+                if (ipapi != null && !ipapi.optBoolean("error", false)) {
+                    if (ip.isBlank()) ip = ipapi.optString("ip", "").trim()
+                    if (cc.isBlank()) cc = ipapi.optString("country_code", "").trim().uppercase(Locale.ROOT)
+                    if (tz.isBlank()) tz = ipapi.optString("timezone", "").trim()
+                    if (city.isBlank()) city = ipapi.optString("city", "").trim()
+                    if (lat == null || lon == null) {
+                        val aLat = ipapi.optDouble("latitude", Double.NaN)
+                        val aLon = ipapi.optDouble("longitude", Double.NaN)
+                        if (!aLat.isNaN() && !aLon.isNaN()) {
+                            lat = aLat
+                            lon = aLon
+                        }
+                    }
                 }
             }
 
@@ -2572,8 +2774,8 @@ class MainActivity : ComponentActivity() {
             if (tz.isBlank() && cc.isNotBlank()) {
                 tz = defaultTzForCountry(cc) ?: ""
             }
-            if (tzOff == null && tz.isNotBlank()) {
-                tzOff = tzOffsetMinutesForId(tz)
+            if (tz.isNotBlank()) {
+                tzOff = tzOffsetMinutesForId(tz) ?: tzOff
             }
 
             if (ip.isBlank() && cc.isBlank() && tz.isBlank()) {
@@ -2590,6 +2792,10 @@ class MainActivity : ComponentActivity() {
                 if (tz.isNotBlank()) put("timezone", tz)
                 if (tzOff != null) put("tzOff", tzOff)
                 if (city.isNotBlank()) put("city", city)
+                if (lat != null && lon != null) {
+                    put("lat", lat)
+                    put("lon", lon)
+                }
             }
             cachedIpGeo = geo
             cachedIpGeoAt = System.currentTimeMillis()
@@ -2614,11 +2820,18 @@ class MainActivity : ComponentActivity() {
                 if (liveTz.isNotBlank()) {
                     copy.put("timezone", liveTz)
                     copy.put("tz", liveTz)
-                    val off = if (geo.has("tzOff")) geo.optInt("tzOff") else (tzOffsetMinutesForId(liveTz) ?: copy.optInt("tzOff", 0))
+                    val off = tzOffsetMinutesForId(liveTz)
+                        ?: if (geo.has("tzOff")) geo.optInt("tzOff") else copy.optInt("tzOff", 0)
                     copy.put("tzOff", off)
                 }
                 val city = geo.optString("city", "").trim()
                 if (city.isNotBlank()) copy.put("city", city)
+                val lat = geo.optDouble("lat", Double.NaN)
+                val lon = geo.optDouble("lon", Double.NaN)
+                if (!lat.isNaN() && !lon.isNaN()) {
+                    copy.put("lat", lat)
+                    copy.put("lon", lon)
+                }
             }
             val selLang = normalizeSelectedLang(
                 copy.optString("selectedLang").ifBlank {
@@ -2763,7 +2976,10 @@ class MainActivity : ComponentActivity() {
         forceLang: String? = null,
         navigate: Boolean = false,
         redirectUrl: String = SIGNUP_URL,
-        openStartPage: Boolean = true
+        openStartPage: Boolean = true,
+        preFetchedGeo: JSONObject? = null,
+        usePreFetchedGeo: Boolean = false,
+        preFetchedPrevLive: String? = null
     ) {
         val (curDesk, curPool, curBrowser, curLang) = withState(save = false) { st ->
             Quad(
@@ -2778,75 +2994,85 @@ class MainActivity : ComponentActivity() {
         val useBrowser = normalizeBrowserType(forceBrowser ?: curBrowser)
         val useLang = normalizeSelectedLang(forceLang ?: curLang)
         val stateKey = if (tabIndex == 0) "deviceProfile" else "deviceProfileTab2"
-        Thread {
-            val prevLive = lastLiveGeoCc
-            val geo = fetchLiveIpGeo(forceRefresh = true)
-            main.post {
-                if (isFinishing || isDestroyed) return@post
-                genProfileAsync(
-                    tabIndex = tabIndex,
-                    forceDesktop = useDesktop,
-                    forcePool = usePool,
-                    forceBrowser = useBrowser,
-                    forceLang = useLang,
-                    liveGeoOverride = geo
-                ) { profile ->
-                    val finalProfile = applyIpGeoToProfile(
-                        profile ?: buildFallbackFp(useDesktop, usePool, useBrowser, useLang),
-                        geo,
-                        prevLive
-                    )
-                    if (finalProfile != null) {
-                        tabs[tabIndex].fp = finalProfile
-                        tabs[tabIndex].pendingFp = finalProfile
-                        withState(save = true) { st ->
-                            st.put("selectedLang", useLang)
-                            st.put("multiLang", useLang != "en")
-                            st.put("desktopMode", useDesktop)
-                            st.put("devicePool", usePool)
-                            st.put("browserType", useBrowser)
-                            st.put(stateKey, finalProfile)
-                            if (tabIndex == activeTabIndex) {
-                                st.put("deviceProfile", finalProfile)
-                            }
-                            st.put("autoMailOnRegistered", true)
-                            st.put("cookieLoginDsUid", "")
-                            st.put("startedTaskId", "")
-                            st.put("lastUsername", "")
-                            st.put("lastUsernameVerifiedTask", "")
-                            st.put("lastManualUser", "")
-                            st.put("lastManualPass", "")
-                            st.put("contactStageTask", "")
-                            st.put("contactEmail", "")
-                            st.put("contactFetchedCode", "")
-                            st.put("contactEmailSubmittedAt", 0)
-                            st.put("contactCodeFilledAt", 0)
-                            st.put("contactAddedSeenAt", 0)
-                            st.put("contactCodeScreenSince", 0)
-                            st.put("emailDoneTask", "")
-                            st.put("postMailActionStage", "")
-                            st.put("postMailTaskId", "")
-                            st.put("postMailStartedAt", 0)
-                            st.put("postMailAddIgClickedAt", 0)
-                            st.put("statusMsg", "Tab ${tabIndex + 1} cleared & FP rotated")
+
+        fun continueWithGeo(geo: JSONObject?, prevLive: String) {
+            if (isFinishing || isDestroyed) return
+            genProfileAsync(
+                tabIndex = tabIndex,
+                forceDesktop = useDesktop,
+                forcePool = usePool,
+                forceBrowser = useBrowser,
+                forceLang = useLang,
+                liveGeoOverride = geo
+            ) { profile ->
+                val finalProfile = applyIpGeoToProfile(
+                    profile ?: buildFallbackFp(useDesktop, usePool, useBrowser, useLang),
+                    geo,
+                    prevLive
+                )
+                if (finalProfile != null) {
+                    tabs[tabIndex].fp = finalProfile
+                    tabs[tabIndex].pendingFp = finalProfile
+                    val liveIpStr = finalProfile.optString("ip", "")
+                    val liveCcStr = finalProfile.optString("countryCode", "")
+                    val syncSuffix = if (liveIpStr.isNotBlank()) " · $liveIpStr ($liveCcStr)" else if (liveCcStr.isNotBlank()) " · $liveCcStr" else ""
+                    withState(save = true) { st ->
+                        st.put("selectedLang", useLang)
+                        st.put("multiLang", useLang != "en")
+                        st.put("desktopMode", useDesktop)
+                        st.put("devicePool", usePool)
+                        st.put("browserType", useBrowser)
+                        st.put(stateKey, finalProfile)
+                        if (tabIndex == activeTabIndex) {
+                            st.put("deviceProfile", finalProfile)
                         }
-                        tabs[tabIndex].allowManualFacebookUntil = 0L
-                        tabs[tabIndex].lastNonFbUrl = ""
-                        tabs[tabIndex].lastFbRedirectAt = 0L
-                        updateBottomButtonsUi()
+                        st.put("autoMailOnRegistered", false)
+                        st.put("cookieLoginDsUid", "")
+                        st.put("startedTaskId", "")
+                        st.put("lastUsername", "")
+                        st.put("lastUsernameVerifiedTask", "")
+                        st.put("lastManualUser", "")
+                        st.put("lastManualPass", "")
+                        st.put("contactStageTask", "")
+                        st.put("contactEmail", "")
+                        st.put("contactFetchedCode", "")
+                        st.put("contactEmailSubmittedAt", 0)
+                        st.put("contactCodeFilledAt", 0)
+                        st.put("contactAddedSeenAt", 0)
+                        st.put("contactCodeScreenSince", 0)
+                        st.put("emailDoneTask", "")
+                        st.put("postMailActionStage", "")
+                        st.put("postMailTaskId", "")
+                        st.put("postMailStartedAt", 0)
+                        st.put("postMailAddIgClickedAt", 0)
+                        st.put("statusMsg", "Tab ${tabIndex + 1} wiped & geo-synced$syncSuffix")
                     }
-                    wipeTabStorageAndCookiesAsync(tabIndex, destroyFirst = true) {
-                        navigateFreshTab(
-                            tabIndex = tabIndex,
-                            url = redirectUrl,
-                            recreateInstance = true,
-                            navigate = navigate,
-                            openStartPage = openStartPage
-                        )
-                    }
+                    tabs[tabIndex].allowManualFacebookUntil = 0L
+                    tabs[tabIndex].lastNonFbUrl = ""
+                    tabs[tabIndex].lastFbRedirectAt = 0L
+                    updateBottomButtonsUi()
+                }
+                wipeTabStorageAndCookiesAsync(tabIndex, destroyFirst = true) {
+                    navigateFreshTab(
+                        tabIndex = tabIndex,
+                        url = redirectUrl,
+                        recreateInstance = true,
+                        navigate = navigate,
+                        openStartPage = openStartPage
+                    )
                 }
             }
-        }.start()
+        }
+
+        if (usePreFetchedGeo) {
+            main.post { continueWithGeo(preFetchedGeo, preFetchedPrevLive ?: lastLiveGeoCc) }
+        } else {
+            Thread {
+                val prevLive = lastLiveGeoCc
+                val geo = fetchLiveIpGeo(forceRefresh = true)
+                main.post { continueWithGeo(geo, prevLive) }
+            }.start()
+        }
     }
 
     private fun toggleDesktopModeAction() {
@@ -3265,7 +3491,8 @@ class MainActivity : ComponentActivity() {
         val excludeUa = snap[5] as String
         val excludeModel = snap[6] as String
         val excludeCountry = snap[7] as String
-        val activeGeo = liveGeoOverride ?: cachedIpGeo
+        val proxyActive = proxySettings.enabled && proxySettings.isConfigured()
+        val activeGeo = liveGeoOverride ?: if (proxyActive) null else cachedIpGeo
         val geoLit = activeGeo?.toString() ?: "null"
         main.post {
             val wv = tabs[tabIndex].webView
@@ -3445,7 +3672,10 @@ class MainActivity : ComponentActivity() {
                         parsed.put("proxy", oldProxy)
                     }
                     if (state.has("autoMailOnRegistered")) {
-                        parsed.put("autoMailOnRegistered", state.optBoolean("autoMailOnRegistered", true))
+                        parsed.put("autoMailOnRegistered", state.optBoolean("autoMailOnRegistered", false))
+                    }
+                    if (state.has("autoNameEnabled")) {
+                        parsed.put("autoNameEnabled", state.optBoolean("autoNameEnabled", true))
                     }
                     if (!parsed.has("cookieLoginDsUid") && state.has("cookieLoginDsUid")) {
                         parsed.put("cookieLoginDsUid", state.optString("cookieLoginDsUid", ""))
@@ -3751,29 +3981,17 @@ class MainActivity : ComponentActivity() {
                     JSONObject().apply { put("ok", true) }.toString()
                 }
 
-                "CREATE_TEMP_EMAIL" -> {
-                    val prefix = extra.optString("prefix").ifBlank {
-                        "mail" + System.currentTimeMillis().toString(36)
-                    }
-                    val email = createVerifiedTempEmail(prefix)
-                    if (email.isNotEmpty()) {
-                        JSONObject().apply {
-                            put("ok", true)
-                            put("email", email)
-                            put("domain", email.substringAfterLast('@', ""))
-                        }.toString()
-                    } else {
-                        JSONObject().apply {
-                            put("ok", false)
-                            put("error", "Failed to create TempMail.Plus inbox")
-                        }.toString()
-                    }
-                }
+                "CREATE_TEMP_EMAIL" -> JSONObject().apply {
+                    put("ok", false)
+                    put("disabled", true)
+                    put("error", "Automatic TempMail is disabled; use manual signup")
+                }.toString()
 
-                "FETCH_TEMP_MAIL_CODE" -> {
-                    val email = msg.optString("email")
-                    fetchTempMailCode(email).toString()
-                }
+                "FETCH_TEMP_MAIL_CODE" -> JSONObject().apply {
+                    put("ok", false)
+                    put("disabled", true)
+                    put("error", "Automatic TempMail OTP fetching is disabled")
+                }.toString()
 
                 else -> JSONObject().apply {
                     put("ok", false)

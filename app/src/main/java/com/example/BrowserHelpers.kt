@@ -220,7 +220,7 @@ object BrowserHelpers {
         val cc = countryCode?.trim()?.uppercase(Locale.ROOT).orEmpty()
         val effectiveCode = if (sel == "auto") COUNTRY_AUTO_LANG[cc] ?: "en" else sel
         val base = LANG_OPTIONS.firstOrNull { it.code == effectiveCode } ?: LANG_OPTIONS.first()
-        if (base.code == "en" && (cc == "GB" || cc == "AU" || cc == "CA")) {
+        if (base.code == "en" && cc in setOf("GB", "AU", "CA", "NZ", "IE", "IN", "SG", "PH", "ZA", "HK")) {
             val loc = "en-$cc"
             return base.copy(locale = loc, acceptHeader = "$loc,en;q=0.9")
         }
@@ -495,7 +495,7 @@ object BrowserHelpers {
               <div class="card">
                 <div class="badge">TAB $tabNum · ISOLATED SESSION</div>
                 <h1>Ready to Browse</h1>
-                <p>Type any URL in the address bar above and tap <b>Go</b>, or tap a quick link below. Manual signup + automatic Mail &amp; Cookie after <b>I agree</b>.</p>
+                <p>Type any URL in the address bar above and tap <b>Go</b>, or tap a quick link below. Manual signup. Automatic TempMail and Mail/Cookie steps are disabled.</p>
                 <div class="meta">
                   $proxyBadge<br/>
                   <span style="color:#64748B;font-size:10.5px;">${htmlEscape(fpBadge)}</span>
@@ -740,6 +740,7 @@ object BrowserHelpers {
 
     fun showDataModal(
         ctx: Context,
+        geoSummary: String = "",
         onClearTab1: () -> Unit,
         onClearTab2: () -> Unit,
         onClearAllAndRotate: () -> Unit
@@ -750,19 +751,33 @@ object BrowserHelpers {
             setPadding(dp(ctx, 18), dp(ctx, 16), dp(ctx, 18), dp(ctx, 14))
         }
         val title = TextView(ctx).apply {
-            text = "Tab Data & Session Control"
+            text = "Wipe Data & New Identity"
             textSize = 16.5f
             setTypeface(Typeface.DEFAULT_BOLD)
             setTextColor(Color.parseColor("#F8FAFC"))
         }
         val desc = TextView(ctx).apply {
-            text = "Wipe cookies, storage, cache and rotate browser fingerprint for a clean new registration."
+            text = "Wipes cookies, storage & cache, auto-syncs live IP geo/timezone/locale, and rotates a clean browser fingerprint."
             textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(ctx, 4), 0, dp(ctx, 14))
+            setPadding(0, dp(ctx, 4), 0, dp(ctx, 10))
         }
         wrap.addView(title)
         wrap.addView(desc)
+
+        if (geoSummary.isNotBlank()) {
+            wrap.addView(TextView(ctx).apply {
+                text = geoSummary
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#86EFAC"))
+                background = boxBg("#0B1612", "#1E3A2A", 8f, ctx)
+                setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 12) }
+            })
+        }
 
         val dlg = AlertDialog.Builder(ctx).setView(wrap).create()
 
@@ -774,10 +789,10 @@ object BrowserHelpers {
                 setTypeface(Typeface.DEFAULT_BOLD)
                 setTextColor(Color.parseColor(txt))
                 background = boxBg(fill, stroke, 9f, ctx)
-                minimumHeight = dp(ctx, 46)
+                minimumHeight = dp(ctx, 48)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(ctx, 46)
+                    dp(ctx, 48)
                 ).apply { bottomMargin = dp(ctx, 8) }
                 setOnClickListener {
                     dlg.dismiss()
@@ -786,9 +801,9 @@ object BrowserHelpers {
             }
         }
 
-        wrap.addView(actionBtn("Clear Tab 1 Data & Rotate FP", "#172554", "#3B82F6", "#DBEAFE", onClearTab1))
-        wrap.addView(actionBtn("Clear Tab 2 Data & Rotate FP", "#172554", "#3B82F6", "#DBEAFE", onClearTab2))
-        wrap.addView(actionBtn("Clear ALL Tabs & Rotate FP", "#3B1219", "#EF4444", "#FECACA", onClearAllAndRotate))
+        wrap.addView(actionBtn("Wipe Tab 1 Data & New (Auto IP Geo)", "#172554", "#3B82F6", "#DBEAFE", onClearTab1))
+        wrap.addView(actionBtn("Wipe Tab 2 Data & New (Auto IP Geo)", "#172554", "#3B82F6", "#DBEAFE", onClearTab2))
+        wrap.addView(actionBtn("Wipe ALL Tabs Data & New (Auto IP Geo)", "#3B1219", "#EF4444", "#FECACA", onClearAllAndRotate))
         wrap.addView(actionBtn("Close", "#1E293B", "#334155", "#CBD5E1") {})
 
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
@@ -983,12 +998,14 @@ object BrowserHelpers {
         browserType: String,
         selectedLang: String,
         autoMailOnRegistered: Boolean,
+        autoNameEnabled: Boolean,
         fpBadge: String,
         onToggleDesktop: () -> Unit,
         onTogglePool: () -> Unit,
         onToggleBrowser: () -> Unit,
         onSelectLanguage: () -> Unit,
         onToggleAutoMail: () -> Unit,
+        onToggleAutoName: () -> Unit,
         onLoginByCookie: () -> Unit,
         onLoginRowCookie: (String) -> Unit,
         onRotateActiveFp: () -> Unit,
@@ -1083,18 +1100,21 @@ object BrowserHelpers {
         )
         wrap.addView(browserLangRow)
 
-        val mailToggleBtn = Button(ctx).apply {
-            text = if (autoMailOnRegistered) {
-                "Auto TempMail + Cookie after I Agree: ON"
+        // Auto TempMail + Cookie toggle removed; automatic mail/contact step is disabled.
+
+
+        val nameToggleBtn = Button(ctx).apply {
+            text = if (autoNameEnabled) {
+                "Auto Name (What's your name?): ON"
             } else {
-                "Auto TempMail + Cookie after I Agree: OFF"
+                "Auto Name (What's your name?): OFF"
             }
             textSize = 12f
             isAllCaps = false
             setTextColor(Color.WHITE)
             background = boxBg(
-                if (autoMailOnRegistered) "#065F46" else "#1E293B",
-                if (autoMailOnRegistered) "#10B981" else "#334155",
+                if (autoNameEnabled) "#065F46" else "#1E293B",
+                if (autoNameEnabled) "#10B981" else "#334155",
                 8f,
                 ctx
             )
@@ -1103,9 +1123,9 @@ object BrowserHelpers {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(ctx, 40)
             ).apply { bottomMargin = dp(ctx, 8) }
-            setOnClickListener { dlg.dismiss(); onToggleAutoMail() }
+            setOnClickListener { dlg.dismiss(); onToggleAutoName() }
         }
-        wrap.addView(mailToggleBtn)
+        wrap.addView(nameToggleBtn)
 
         val cookieLoginBtn = Button(ctx).apply {
             text = "Login with Cookie (Tab $activeTabNum)"
@@ -1134,7 +1154,7 @@ object BrowserHelpers {
         }
         if (sheetRows.length() == 0) {
             listBox.addView(TextView(ctx).apply {
-                text = "No saved accounts yet.\nFinish manual signup + I agree to auto-add TempMail & save cookie."
+                text = "No saved accounts yet.\nAdd account details manually or use the available save tools."
                 textSize = 12f
                 setTextColor(Color.parseColor("#64748B"))
                 gravity = Gravity.CENTER
